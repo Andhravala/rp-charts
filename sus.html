@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sustainable Price Charts</title>
+<style>
+:root{color-scheme:light;--bg:#ffffff;--ink:#131722;--mut:#787b86;--line:#e0e3eb;--acc:#2962ff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 14px;border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0;font-weight:600}
+header button,header select{font:inherit;height:36px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:0 12px;cursor:pointer}
+header button:focus-visible,header select:focus-visible{outline:2px solid var(--acc)}
+#tl{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}#tl input{width:18px;height:18px}
+#info{color:var(--mut);font-size:13px}
+.seg{display:flex}.seg button{border-radius:0}.seg button:first-child{border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0;border-left:0}.seg button[aria-pressed=true]{background:#2962ff;color:#fff;border-color:#2962ff}
+.pane[hidden]{display:none}
+.hint{margin-left:auto;color:var(--mut);font-size:12px}
+.pane{position:relative;flex:1 1 50%;border-bottom:1px solid var(--line)}
+.pane:last-child{border-bottom:0}
+.lg{position:absolute;left:12px;top:6px;z-index:3;font-size:13px;pointer-events:none;background:rgba(255,255,255,.85);padding:2px 4px;border-radius:4px}
+.lg b{font-weight:600;margin-right:10px}
+.lg span{margin-right:8px}
+.up{color:#089981}.dn{color:#f23645}
+.ch{position:absolute;inset:0}
+</style>
+<header>
+  <h1>Sustainable price</h1>
+  <button id="prev" aria-label="Previous day">◀</button>
+  <select id="day" aria-label="Date"></select>
+  <button id="next" aria-label="Next day">▶</button>
+  <button id="fit">Full day</button>
+  <label id="tl"><input type="checkbox" id="tail"> Prev day 14:45 tail</label>
+  <span id="info">Loading…</span>
+  <span class="hint">Scroll = zoom · drag = move · ← → = day · Charts: <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts™</a></span>
+</header>
+<div class="pane"><div class="lg" id="lgA"></div><div class="ch" id="chA"></div></div>
+<div class="pane"><div class="lg" id="lgB"></div><div class="ch" id="chB"></div></div>
+
+<script src="lwc-4.1.3.js"></script>
+<script>
+fetch('sus.json').then(r=>r.json()).then(ALL=>{const RP=[];const S=(new URLSearchParams(location.search).get('s')||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const SUS=S?ALL.filter(x=>x.n.replace(/[^A-Z0-9]/g,'')===S):ALL;
+const LW=LightweightCharts;
+const opts={
+  layout:{background:{type:'solid',color:'#ffffff'},textColor:'#131722',fontSize:12},
+  grid:{vertLines:{color:'#f0f3fa'},horzLines:{color:'#f0f3fa'}},
+  rightPriceScale:{borderColor:'#e0e3eb',scaleMargins:{top:0.08,bottom:0.06}},
+  timeScale:{borderColor:'#e0e3eb',timeVisible:true,secondsVisible:false,rightOffset:6,barSpacing:6,lockVisibleTimeRangeOnResize:true},
+  crosshair:{mode:LW.CrosshairMode.Normal},
+  localization:{timeFormatter:t=>{const d=new Date(t*1000);return String(d.getUTCHours()).padStart(2,'0')+':'+String(d.getUTCMinutes()).padStart(2,'0')}}
+};
+const mk=id=>{const el=document.getElementById(id);const c=LW.createChart(el,{...opts,autoSize:true});
+  const s=c.addCandlestickSeries({upColor:'#089981',downColor:'#f23645',borderVisible:false,wickUpColor:'#089981',wickDownColor:'#f23645',priceLineVisible:true});
+  return {c,s,line:null,lg:el.previousElementSibling,pane:el.parentElement,map:new Map(),cfg:null,last:null}};
+const A=mk('chA'),B=mk('chB'),P=[A,B];
+const ro=new ResizeObserver(()=>{clearTimeout(ro.t);ro.t=setTimeout(()=>P.forEach(X=>{if(!X.pane.hidden)X.c.timeScale().fitContent()}),120)});P.forEach(X=>ro.observe(X.pane));
+// views
+const VIEWS={
+  rp:RP.map(d=>({d:d.d,info:'Expiry '+d.exp,panes:[{...d.rp,lab:'RP'},{...d.tp,lab:'TP'}]})),
+  sus:(()=>{const m=new Map();for(const x of SUS){if(!m.has(x.d))m.set(x.d,{d:x.d,info:'Expiry '+x.exp,panes:[]});m.get(x.d).panes.push({n:x.n,lv:x.lv,lab:'Buyer',c:x.c,p:x.p})}return [...m.values()]})()
+};
+let mode='rp',list=VIEWS.rp,cur=null;
+// sync zoom/scroll
+let lead=null;
+const sync=(src,dst)=>src.c.timeScale().subscribeVisibleLogicalRangeChange(r=>{
+  if(!r||lead===dst||dst.pane.hidden)return;lead=src;
+  const o=dst.c.timeScale().getVisibleLogicalRange();
+  if(!o||Math.abs(o.from-r.from)>0.001||Math.abs(o.to-r.to)>0.001)dst.c.timeScale().setVisibleLogicalRange(r);
+  clearTimeout(sync.t);sync.t=setTimeout(()=>{lead=null},120);
+});
+sync(A,B);sync(B,A);
+const f=v=>v.toFixed(2);
+const legend=(X,bar)=>{const el=X.lg,c=X.cfg;if(!c)return;
+  el.innerHTML='';const b=document.createElement('b');b.textContent=c.n+' · 1m — '+c.lab+' '+c.lv;el.append(b);
+  if(!bar)return;const cl=bar.close>=bar.open?'up':'dn';
+  for(const [k,v] of [['O',bar.open],['H',bar.high],['L',bar.low],['C',bar.close]]){const s=document.createElement('span');s.className=cl;s.textContent=k+' '+f(v);el.append(s)}
+};
+const onMove=(src,dst)=>src.c.subscribeCrosshairMove(p=>{
+  const t=p&&p.time;
+  for(const X of P)legend(X,(t&&X.map.get(t))||X.last);
+  if(dst.pane.hidden)return;
+  if(!t){dst.c.clearCrosshairPosition();return}
+  const v=dst.map.get(t);if(v)dst.c.setCrosshairPosition(v.close,t,dst.s);
+});
+onMove(A,B);onMove(B,A);
+const toBars=c=>c.map(([time,open,high,low,close])=>({time,open,high,low,close}));
+const sel=document.getElementById('day');
+const fill=()=>{sel.innerHTML='';list.forEach((d,i)=>{const o=document.createElement('option');o.value=i;
+  const dt=new Date(d.d+'T00:00:00Z');o.textContent=dt.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',weekday:'short',timeZone:'UTC'});sel.append(o)})};
+const setLine=(X,lv,title)=>{if(X.line)X.s.removePriceLine(X.line);X.line=X.s.createPriceLine({price:lv,color:'#2962ff',lineWidth:1,lineStyle:LW.LineStyle.Solid,axisLabelVisible:true,title})};
+const show=i=>{
+  i=Math.max(0,Math.min(list.length-1,i));sel.value=i;cur=list[i];
+  const T=document.getElementById('tail').checked;
+  P.forEach((X,k)=>{const c=cur.panes[k];X.cfg=c||null;X.map.clear();
+    X.pane.hidden=!c;if(!c)return;
+    const bars=toBars((T?c.p:[]).concat(c.c));bars.forEach(x=>X.map.set(x.time,x));X.last=bars[bars.length-1];
+    X.s.setData(bars);setLine(X,c.lv,c.lab);legend(X,X.last);setTimeout(()=>X.c.timeScale().fitContent(),150)});
+  document.getElementById('info').textContent=cur.info;
+};
+const setMode=(m,d)=>{mode=m;list=VIEWS[m];fill();
+  for(const b of document.querySelectorAll('.mode'))b.setAttribute('aria-pressed',b.dataset.m===m);
+  const i=list.findIndex(x=>x.d===d);show(i>=0?i:list.length-1)};
+for(const b of document.querySelectorAll('.mode'))b.onclick=()=>setMode(b.dataset.m,cur&&cur.d);
+document.getElementById('prev').onclick=()=>show(+sel.value-1);
+document.getElementById('next').onclick=()=>show(+sel.value+1);
+document.getElementById('fit').onclick=()=>P.forEach(X=>X.c.timeScale().fitContent());
+sel.onchange=()=>show(+sel.value);
+document.getElementById('tail').onchange=()=>show(+sel.value);
+addEventListener('keydown',e=>{if(e.target===sel)return;if(e.key==='ArrowLeft'){show(+sel.value-1);e.preventDefault()}if(e.key==='ArrowRight'){show(+sel.value+1);e.preventDefault()}});
+const q=new URLSearchParams(location.search).get('d')||location.hash.replace(/^#(rp|sus|d)?/,''),hm='sus',hd=(q||'').replace(/[^0-9]/g,'');
+setMode(hm,hd?hd.slice(0,4)+'-'+hd.slice(4,6)+'-'+hd.slice(6,8):null);
+}).catch(e=>{document.getElementById('info').textContent='Data load failed: '+e.message});
+</script>
+</body>
+</html>
